@@ -7,6 +7,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, HttpUrl
 
+from app.cache import CACHE_TTL_SECONDS, cache
+
 from app.db import pool
 
 ALPHABET = string.ascii_letters + string.digits  # 62 characters
@@ -52,8 +54,6 @@ def shorten(request: ShortenRequest) -> ShortenResponse:
                 break                    
     return ShortenResponse(code=code, short_url=f"{BASE_URL}/{code}")   
 
-
-
 @app.get("/stats/{code}")
 def stats(code: str) -> dict:
     with pool.connection() as conn:
@@ -68,11 +68,20 @@ def stats(code: str) -> dict:
 
 @app.get("/{code}")
 def redirect(code: str) -> RedirectResponse:
+    long_url = cache.get(f"url:{code}")                
+
     with pool.connection() as conn:
-        row = conn.execute(
-            "UPDATE links SET clicks = clicks + 1 WHERE code = %s RETURNING long_url",
-            (code,),
-        ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Short link not found")
-    return RedirectResponse(url=row[0], status_code=302)
+        if long_url is None:                           
+            row = conn.execute(
+                "SELECT long_url FROM links WHERE code = %s", (code,)
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Short link not found")
+            long_url = row[0]
+            cache.set(f"url:{code}", long_url, ex=CACHE_TTL_SECONDS) 
+
+        conn.execute("UPDATE links SET clicks = clicks + 1 WHERE code = %s", (code,))
+
+    return RedirectResponse(url=long_url, status_code=302)
+
+
