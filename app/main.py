@@ -63,7 +63,8 @@ def stats(code: str) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail="Short link not found")
     long_url, clicks = row
-    return {"code": code, "url": long_url, "clicks": clicks}
+    pending = int(cache.get(f"clicks:{code}") or 0)
+    return {"code": code, "url": long_url, "clicks": clicks + pending}
 
 
 @app.get("/{code}")
@@ -80,7 +81,7 @@ def redirect(code: str) -> RedirectResponse:
             long_url = row[0]
             cache.set(f"url:{code}", long_url, ex=CACHE_TTL_SECONDS) 
 
-        conn.execute("UPDATE links SET clicks = clicks + 1 WHERE code = %s", (code,))
+        cache.incr(f"clicks:{code}")
 
     return RedirectResponse(url=long_url, status_code=302)
 
